@@ -10,6 +10,9 @@ from pyspark.sql import functions as F
 from .schemas import PAYMENT_TYPES, TRIP_KEY_COLUMNS, YELLOW_COLUMN_MAP
 
 MAX_TRIP_HOURS = 6  # longer than this is almost certainly a meter left running
+# Real 2024 data contains odometer glitches such as a 312,722-mile "trip".
+# Newark airport is ~20 miles from Manhattan, so 100 miles is a generous cap.
+MAX_TRIP_MILES = 100
 
 
 # --------------------------------------------------------------------------- #
@@ -71,6 +74,7 @@ def add_reject_reason(df: DataFrame) -> DataFrame:
         .when(F.col("dropoff_ts") <= F.col("pickup_ts"), "dropoff_before_pickup")
         .when(duration_hours > MAX_TRIP_HOURS, "trip_too_long")
         .when(F.col("trip_distance").isNull() | (F.col("trip_distance") <= 0), "zero_or_negative_distance")
+        .when(F.col("trip_distance") > MAX_TRIP_MILES, "implausible_distance")
         .when(F.col("fare_amount").isNull() | (F.col("fare_amount") < 0), "negative_fare")
         .when(F.col("total_amount") < 0, "negative_total")
         .when(

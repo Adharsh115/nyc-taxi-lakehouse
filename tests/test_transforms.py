@@ -43,6 +43,7 @@ def test_reject_reasons(spark):
     rows = [
         trip(),                                     # valid
         trip(dist=0.0),                             # zero distance
+        trip(dist=312722.3),                        # odometer glitch seen in real data
         trip(fare=-5.0, total=-8.0),                # refund / negative fare
         trip(minutes=-5),                           # dropoff before pickup
         trip(minutes=60 * 8),                       # 8-hour trip
@@ -50,7 +51,7 @@ def test_reject_reasons(spark):
     ]
     df = T.add_reject_reason(T.enforce_schema(raw(spark, rows)))
     reasons = [r.reject_reason for r in df.collect()]
-    assert reasons == [None, "zero_or_negative_distance", "negative_fare",
+    assert reasons == [None, "zero_or_negative_distance", "implausible_distance", "negative_fare",
                        "dropoff_before_pickup", "trip_too_long", "pickup_outside_file_month"]
 
 

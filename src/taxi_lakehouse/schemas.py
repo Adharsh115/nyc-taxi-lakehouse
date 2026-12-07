@@ -44,9 +44,9 @@ RAW_YELLOW_SCHEMA = StructType(
         StructField("VendorID", IntegerType()),
         StructField("tpep_pickup_datetime", TimestampType()),
         StructField("tpep_dropoff_datetime", TimestampType()),
-        StructField("passenger_count", DoubleType()),  # double in 2023+ files
+        StructField("passenger_count", LongType()),
         StructField("trip_distance", DoubleType()),
-        StructField("RatecodeID", DoubleType()),
+        StructField("RatecodeID", LongType()),
         StructField("store_and_fwd_flag", StringType()),
         StructField("PULocationID", IntegerType()),
         StructField("DOLocationID", IntegerType()),
@@ -114,7 +114,7 @@ SILVER_TRIPS_DDL = """
 # Delta CHECK constraints: the table itself refuses rows that break them,
 # even if a future bug lets bad data slip past the PySpark filters.
 SILVER_CONSTRAINTS = {
-    "positive_distance": "trip_distance > 0",
+    "valid_distance": "trip_distance > 0 AND trip_distance <= 100",
     "non_negative_fare": "fare_amount >= 0",
     "dropoff_after_pickup": "dropoff_ts > pickup_ts",
 }

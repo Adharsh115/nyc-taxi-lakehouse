@@ -31,7 +31,7 @@ average fares and the busiest pickup zones. Runs as a scheduled Databricks Job.
 |---|---|
 | **Ingest** | Monthly Parquet files land in a Unity Catalog Volume. Bronze loads each *file version* once (`name@modificationTime`), tracked in `ops.ingestion_log`. |
 | **Schema enforcement** | Raw columns are mapped case-insensitively onto one explicit schema and cast (TLC types drift between years). Silver is created with explicit DDL, so Delta rejects mismatched writes. |
-| **Data quality** | Rows with zero/negative distance, negative fares, dropoff ≤ pickup, trips > 6 h, or a pickup outside the file's month go to a quarantine table with a `reject_reason`. Delta `CHECK` constraints back this up at the table level. |
+| **Data quality** | Rows with zero/negative distance, distance over 100 miles (odometer glitches), negative fares, dropoff ≤ pickup, trips > 6 h, or a pickup outside the file's month go to a quarantine table with a `reject_reason`. Delta `CHECK` constraints back this up at the table level. |
 | **De-duplication** | Deterministic `trip_id` = SHA-256 of vendor, pickup/dropoff time and pickup/dropoff zone. One row per id survives. |
 | **Enrichment** | Broadcast join with the 265-row taxi-zone lookup for pickup/dropoff zone and borough. |
 | **Incremental load** | `DeltaTable.merge` on `trip_id`, with the month in the condition for partition pruning. Re-runs change nothing; a corrected re-published file updates existing trips. |
@@ -48,6 +48,46 @@ databricks.yml                                   ← Asset Bundle config
 local/                make_sample_data.py, run_local.py  ← run the pipeline on a laptop
 tests/                unit tests + incremental scenario test
 ```
+
+## Results on real data (Jan–Mar 2024)
+
+Run on the three 2024 Q1 yellow taxi files from the TLC (**9,554,778 raw trips**).
+
+![Pickups by hour of day](docs/hourly_demand.png)
+
+**Data quality.** Every raw row is accounted for: 9,554,778 in = **9,206,714 clean** + **348,047 rejected (3.6%)** + **17 exact duplicates**.
+
+| Reject reason | Rows | What it usually is |
+|---|---:|---|
+| `zero_or_negative_distance` | 213,244 | Meter started and cancelled, GPS failure |
+| `negative_fare` | 126,024 | Refunds and voided trips recorded as negative amounts |
+| `trip_too_long` (> 6 h) | 5,435 | Meter left running |
+| `dropoff_before_pickup` | 2,801 | Device clock errors |
+| `implausible_distance` (> 100 mi) | 251 | Odometer glitches, up to a 312,722-mile "trip" |
+| `negative_total` | 239 | Adjustments |
+| `pickup_outside_file_month` | 53 | Stray dates, including trips stamped 2009 |
+
+The `implausible_distance` rule was added after the first run on real data surfaced the 312,722-mile trip;
+the synthetic test data had not contained that defect.
+
+**Findings (from the Gold tables)**
+
+| Month | Clean trips | Avg fare | Revenue (total_amount) |
+|---|---:|---:|---:|
+| 2024-01 | 2,868,171 | $18.49 | $78.4M |
+| 2024-02 | 2,900,000 | $18.41 | $79.0M |
+| 2024-03 | 3,438,543 | $19.15 | $95.8M |
+
+- **Busiest pickup zones:** Midtown Center (441,846 trips), Upper East Side South (429,826), JFK Airport (408,342).
+  JFK trips bring in **$81.87** per trip vs ~$20–25 for Manhattan zones.
+- **Peak hour:** 18:00, with 666,745 trips, 13× the 04:00 low. Early-morning trips have the highest average fares ($27.01 at 05:00), consistent with airport runs.
+- **Payment:** 7.19M card trips average a **$4.20** tip; cash tips are not recorded in the data, so cash shows $0.00.
+- **Busiest weekday:** Thursday (~114,700 trips/day); quietest: Monday (~84,100).
+- **Daylight saving time** is visible in the data: 10 March 2024 has no 02:00 hour, so `hourly_demand` has 2,183 rows rather than 91 × 24 = 2,184.
+
+**Incremental loading, verified:** loading January and February, then adding March, processed only March
+(MERGE inserted 3,438,543 rows into the March partition and left the other months untouched). Re-running with no new files
+changed nothing.
 
 ## Run it on Databricks (Free Edition works)
 
@@ -73,13 +113,7 @@ pytest                                       # 7 tests
 
 The local runner uses the same `src/` code and MERGE keys; storage goes through the
 [`deltalake`](https://delta-io.github.io/delta-rs/) package (same Delta format) instead of Spark's Delta integration.
-`make_sample_data.py` generates **synthetic** files with the real TLC schema and realistic defects for testing.
 
-Sample local run (3 synthetic months, 30k trips each):
-
-```
-silver  yellow_tripdata_2024-01.parquet: in=30,300 clean=29,670 rejected=334 duplicates=296
-silver  yellow_tripdata_2024-03.parquet: in=30,300 clean=29,670 rejected=331 duplicates=299
-gold    refreshed ['hourly_demand', 'daily_fares', 'zone_daily'] for ['2024-03']
-re-run: gold nothing changed   (silver still 89,012 rows)
-```
+`make_sample_data.py` makes small synthetic files for the tests; for real results, drop the TLC files
+(`yellow_tripdata_2024-01.parquet`, … and `taxi_zone_lookup.csv`) into `local/data/landing/` and run `python local/run_local.py`.
+Three real months take about 3 minutes on a 2-core machine with 8 GB RAM.

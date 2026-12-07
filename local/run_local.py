@@ -12,10 +12,13 @@ Databricks uses Spark's Delta Lake integration; locally we use the
 """
 import glob
 import os
+import shutil
 import sys
+import tempfile
 import time
+import uuid
 
-import pyarrow as pa
+import pyarrow.parquet as pq
 from deltalake import DeltaTable, write_deltalake
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
@@ -41,15 +44,28 @@ def exists(table):
 # --------------------------------------------------------------------------- #
 # Tiny storage layer: Spark DataFrame <-> Delta table on disk via delta-rs
 # --------------------------------------------------------------------------- #
+_SCRATCH = tempfile.mkdtemp(prefix="spark_to_delta_")
+
+
 def to_arrow(df):
-    tbl = pa.Table.from_pandas(df.toPandas(), preserve_index=False)
-    # Spark/pandas give nanosecond timestamps; Delta stores microseconds.
-    fields = [pa.field(f.name, pa.timestamp("us")) if pa.types.is_timestamp(f.type) else f for f in tbl.schema]
-    return tbl.cast(pa.schema(fields))
+    """Spark DataFrame -> Arrow table, via a temporary Parquet folder.
+
+    Going through Parquet (instead of pandas) keeps millions of rows fast and
+    within memory; the real TLC months are ~3.5M rows each."""
+    out = os.path.join(_SCRATCH, uuid.uuid4().hex)
+    df.write.parquet(out)
+    tbl = pq.read_table(out)
+    shutil.rmtree(out, ignore_errors=True)
+    return tbl
 
 
 def read(spark, table):
-    return spark.createDataFrame(DeltaTable(path(table)).to_pyarrow_table().to_pandas())
+    """Delta table -> Spark DataFrame: read the table's current Parquet files.
+
+    The Delta log (via delta-rs) says which files are live; `basePath` lets Spark
+    recover partition columns such as pickup_month from the folder names."""
+    files = DeltaTable(path(table)).file_uris()
+    return spark.read.option("basePath", path(table)).parquet(*files)
 
 
 def append(df, table, partition_by=None):
@@ -157,7 +173,12 @@ def get_spark():
     time.tzset()
     return (SparkSession.builder.master("local[2]").appName("nyc-taxi-local")
             .config("spark.sql.session.timeZone", "UTC")
-            .config("spark.sql.shuffle.partitions", "4")
+            .config("spark.sql.shuffle.partitions", "8")
+            .config("spark.driver.memory", "4g")
+            # write real microsecond timestamps (not legacy INT96) so delta-rs reads them
+            .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
+            # keep partition values like '2024-01' as strings when reading back
+            .config("spark.sql.sources.partitionColumnTypeInference.enabled", "false")
             .config("spark.ui.enabled", "false")
             .config("spark.ui.showConsoleProgress", "false")
             .getOrCreate())
