@@ -1,0 +1,47 @@
+# One Job, five tasks, run in order. No cluster is defined, so every task runs
+# on serverless compute (the only option on Databricks Free Edition).
+resources:
+  jobs:
+    nyc_taxi_lakehouse:
+      name: nyc-taxi-lakehouse
+
+      parameters:            # passed to every notebook's widgets
+        - name: catalog
+          default: workspace
+        - name: months
+          default: auto      # 'auto' = the latest months the TLC has published
+
+      # The TLC publishes a new month around mid-month, ~2 months late.
+      # Run on the 20th of every month at 06:00 IST. Paused until you un-pause it.
+      schedule:
+        quartz_cron_expression: "0 0 6 20 * ?"
+        timezone_id: Asia/Kolkata
+        pause_status: PAUSED
+
+      max_concurrent_runs: 1   # two runs MERGEing at once would just fight each other
+
+      tasks:
+        - task_key: setup
+          notebook_task:
+            notebook_path: ../notebooks/01_setup.py
+
+        - task_key: ingest_raw
+          depends_on: [{ task_key: setup }]
+          notebook_task:
+            notebook_path: ../notebooks/02_ingest_raw.py
+
+        - task_key: bronze
+          depends_on: [{ task_key: ingest_raw }]
+          notebook_task:
+            notebook_path: ../notebooks/03_bronze.py
+
+        - task_key: silver
+          depends_on: [{ task_key: bronze }]
+          max_retries: 1
+          notebook_task:
+            notebook_path: ../notebooks/04_silver.py
+
+        - task_key: gold
+          depends_on: [{ task_key: silver }]
+          notebook_task:
+            notebook_path: ../notebooks/05_gold.py

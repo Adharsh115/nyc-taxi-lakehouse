@@ -1,0 +1,8 @@
+# Local development and tests only (Databricks already has Spark + Delta).
+# Also needs Java 17 or 21 on your PATH for PySpark.
+pyspark==3.5.3
+deltalake>=1.0
+pandas
+pyarrow
+numpy
+pytest

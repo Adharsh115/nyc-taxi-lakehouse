@@ -1,0 +1,16 @@
+# Databricks Asset Bundle: deploys the notebooks + src/ and creates the Job.
+#   databricks bundle validate
+#   databricks bundle deploy
+#   databricks bundle run nyc_taxi_lakehouse
+bundle:
+  name: nyc-taxi-lakehouse
+
+include:
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    default: true
+    # workspace:
+    #   host: https://<your-workspace>.cloud.databricks.com
