@@ -21,9 +21,17 @@ import sys
 
 # Serverless does not guarantee the working directory, so build an absolute
 # path to <repo>/src from this notebook's own workspace path.
-_nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
-_repo_root = os.path.dirname(os.path.dirname("/Workspace" + _nb_path))
+try:
+    _nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+    if not _nb_path.startswith("/Workspace"):
+        _nb_path = "/Workspace" + _nb_path
+    _repo_root = os.path.dirname(os.path.dirname(_nb_path))
+except Exception:  # fall back to the notebook's folder if the context API is unavailable
+    _repo_root = os.path.dirname(os.getcwd())
 _src = os.path.join(_repo_root, "src")
+if not os.path.isdir(os.path.join(_src, "taxi_lakehouse")):
+    raise ImportError(f"Could not find src/taxi_lakehouse under {_repo_root}. "
+                      "Open the notebooks from the repo's Git folder so src/ sits next to notebooks/.")
 if _src not in sys.path:
     sys.path.insert(0, _src)
 

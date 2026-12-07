@@ -30,7 +30,7 @@ affected_months = set()
 for batch_id in pending:
     bronze = spark.table(BRONZE_TRIPS).filter(F.col("_batch_id") == batch_id)
     clean, rejected = T.build_silver(bronze, zones)
-    clean = clean.cache()  # used several times below
+    # No clean.cache(): DataFrame caching is not available on serverless compute by default.
 
     rows_in = bronze.count()
     n_clean = clean.count()
@@ -54,7 +54,6 @@ for batch_id in pending:
 
     log_batch("silver", batch_id, rows_in, n_clean, n_rejected)
     affected_months.update(months)
-    clean.unpersist()
     print(f"silver  {batch_id}: in={rows_in:,} clean={n_clean:,} rejected={n_rejected:,} "
           f"duplicates={rows_in - n_clean - n_rejected:,}")
 
